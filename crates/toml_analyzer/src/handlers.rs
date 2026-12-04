@@ -24,30 +24,78 @@ impl Server {
         }
     }
 
-    pub(crate) fn hover(&mut self, params: HoverParams) -> Option<Hover> {
-        let p = params.text_document_position_params;
+    /// The hover of `params`, `None` while the crate registry is being
+    /// asked for the description of a dependency: the request is answered
+    /// when it replies.
+    pub(crate) fn try_hover(&mut self, params: &HoverParams) -> Option<Option<Hover>> {
+        let p = &params.text_document_position_params;
+        let uri = &p.text_document.uri;
+        let Ok(doc) = self.doc(uri) else { return Some(None) };
+        let offset = conv::offset(&doc.doc, p.position);
+        let cargo = self.config.cargo && is_cargo_manifest(doc);
+        let mut dependency =
+            cargo.then(|| toml_ide::cargo_hover_context(&doc.doc, offset)).flatten();
+        if let Some(dep) = &mut dependency {
+            self.resolve_hover_dependency(uri, dep);
+            if dep.local_path.is_none() {
+                let query = toml_ide::CargoQuery::Description(dep.name.clone());
+                if let Answer::Description(d) = self.crates.get(&query)? {
+                    dep.description = d.map(|d| d.to_string());
+                }
+            }
+        }
+        Some(self.hover(params, dependency))
+    }
+
+    /// Where the hovered dependency `dep` comes from: the workspace for
+    /// `workspace = true`, and the version and description of a local crate
+    /// from its `Cargo.toml`.
+    fn resolve_hover_dependency(&self, uri: &Uri, dep: &mut toml_ide::CargoHover) {
+        let Some(dir) =
+            self.doc(uri).ok().and_then(|d| d.path.as_deref()?.parent()).map(|d| d.to_owned())
+        else {
+            return;
+        };
+        if dep.workspace
+            && let Some((root_path, root)) = self.workspace_root_at(&dir)
+            && let Some(from) = toml_ide::cargo_workspace_dependency(&root, &dep.name)
+        {
+            match (&from.path, root_path.parent()) {
+                // Absolute: joined to the directory below, it stays itself.
+                (Some(path), Some(root_dir)) => {
+                    dep.local_path = Some(root_dir.join(path).to_string_lossy().into_owned());
+                }
+                _ => {
+                    if dep.requirement.is_none() {
+                        dep.requirement = from.requirement;
+                    }
+                    if let Some(package) = from.package {
+                        dep.name = package;
+                    }
+                }
+            }
+        }
+        let Some(local) = &dep.local_path else { return };
+        let crate_dir = dir.join(local);
+        let Some(child) = self.read_manifest(&crate_dir.join("Cargo.toml")) else { return };
+        let workspace = self.workspace_root(&crate_dir);
+        let version = toml_ide::cargo_local_crate(&child, workspace.as_ref()).version;
+        dep.requirement = (!version.is_empty()).then_some(version);
+        dep.description = toml_ide::cargo_local_description(&child, workspace.as_ref());
+    }
+
+    fn hover(
+        &mut self,
+        params: &HoverParams,
+        dependency: Option<toml_ide::CargoHover>,
+    ) -> Option<Hover> {
+        let p = &params.text_document_position_params;
         let url = self.ready_schema(&p.text_document.uri);
-        let cargo =
-            self.config.cargo && self.doc(&p.text_document.uri).is_ok_and(is_cargo_manifest);
         let doc = &self.doc(&p.text_document.uri).ok()?.doc;
         let offset = conv::offset(doc, p.position);
         let schema = url.as_deref().map(|url| Schema { registry: &self.schemas.registry, url });
         let from_schema = toml_ide::hover(doc, offset, schema);
-        let mut dependency = cargo.then(|| toml_ide::cargo_hover_context(doc, offset)).flatten();
         let inherited = self.workspace_ref(&p.text_document.uri, offset);
-        // `serde.workspace = true`: the version of the workspace.
-        if let (Some(dep), Some((r, _, root))) = (&mut dependency, &inherited)
-            && dep.requirement.is_none()
-        {
-            let version = toml_ide::PathSegment::Key("version".to_owned());
-            let string = |path: &[toml_ide::PathSegment]| match root.dom.get(path) {
-                Some(toml_dom_item) => toml_dom_item.to_json().as_str().map(str::to_owned),
-                None => None,
-            };
-            let mut with_version = r.target.clone();
-            with_version.push(version);
-            dep.requirement = string(&r.target).or_else(|| string(&with_version));
-        }
         let doc = &self.doc(&p.text_document.uri).ok()?.doc;
         let (markdown, range) = match (dependency, from_schema) {
             (Some(dep), Some(h)) => (
@@ -135,6 +183,7 @@ impl Server {
                 Answer::Versions(versions) => {
                     toml_ide::cargo_completions(context, None, Some(versions), style, snippets)
                 }
+                Answer::Description(_) => Vec::new(),
             });
         }
         if cargo {

@@ -73,8 +73,14 @@ pub(crate) struct Server {
     associations: Vec<ResolvedAssociation>,
     /// The crates.io registry, for `Cargo.toml`.
     pub(crate) crates: Crates,
-    /// Completions waiting for the registry.
-    pending: Vec<(RequestId, lsp_types::CompletionParams)>,
+    /// Requests waiting for the registry.
+    pending: Vec<(RequestId, Pending)>,
+}
+
+/// A request waiting for the registry.
+enum Pending {
+    Completion(lsp_types::CompletionParams),
+    Hover(lsp_types::HoverParams),
 }
 
 type HandlerResult = Result<Value, (ErrorCode, String)>;
@@ -143,36 +149,51 @@ impl Server {
         }
     }
 
-    // === Deferred completions ===
+    // === Deferred requests ===
 
-    fn completion_request(&mut self, id: RequestId, params: Value) {
-        let params: lsp_types::CompletionParams = match serde_json::from_value(params) {
-            Ok(p) => p,
+    /// A completion or a hover, answered at once or when the registry
+    /// replies.
+    fn deferred_request(&mut self, id: RequestId, method: &str, params: Value) {
+        let pending = if method == <request::Completion as request::Request>::METHOD {
+            serde_json::from_value(params).map(Pending::Completion)
+        } else {
+            serde_json::from_value(params).map(Pending::Hover)
+        };
+        match pending {
+            Ok(pending) => self.try_pending(id, pending),
             Err(e) => {
                 self.respond(id, Err((ErrorCode::InvalidParams, format!("invalid params: {e}"))));
-                return;
             }
-        };
-        match self.try_completion(&params) {
-            Some(response) => self.respond_value(id, &response),
-            None => self.pending.push((id, params)),
         }
     }
 
-    /// Answers the completions whose registry answer arrived.
+    fn try_pending(&mut self, id: RequestId, pending: Pending) {
+        let answered = catch_unwind(AssertUnwindSafe(|| match &pending {
+            Pending::Completion(params) => self
+                .try_completion(params)
+                .map(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+            Pending::Hover(params) => {
+                self.try_hover(params).map(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+            }
+        }));
+        match answered {
+            Ok(Some(result)) => {
+                self.respond(id, result.map_err(|e| (ErrorCode::InternalError, e)));
+            }
+            Ok(None) => self.pending.push((id, pending)),
+            Err(_) => {
+                log::error!("a deferred request panicked");
+                let message = "internal error".to_owned();
+                self.respond(id, Err((ErrorCode::InternalError, message)));
+            }
+        }
+    }
+
+    /// Answers the requests whose registry answer arrived.
     fn retry_pending(&mut self) {
-        for (id, params) in std::mem::take(&mut self.pending) {
-            match self.try_completion(&params) {
-                Some(response) => self.respond_value(id, &response),
-                None => self.pending.push((id, params)),
-            }
+        for (id, pending) in std::mem::take(&mut self.pending) {
+            self.try_pending(id, pending);
         }
-    }
-
-    fn respond_value(&self, id: RequestId, value: &impl Serialize) {
-        let result =
-            serde_json::to_value(value).map_err(|e| (ErrorCode::InternalError, e.to_string()));
-        self.respond(id, result);
     }
 
     // === Messaging ===
@@ -191,8 +212,10 @@ impl Server {
 
     fn on_request(&mut self, req: Request) {
         let Request { id, method, params } = req;
-        if method == <request::Completion as request::Request>::METHOD {
-            self.completion_request(id, params);
+        if method == <request::Completion as request::Request>::METHOD
+            || method == <request::HoverRequest as request::Request>::METHOD
+        {
+            self.deferred_request(id, &method, params);
             return;
         }
         let result = catch_unwind(AssertUnwindSafe(|| self.dispatch(&method, params)))
@@ -219,7 +242,6 @@ impl Server {
     fn dispatch(&mut self, method: &str, params: Value) -> HandlerResult {
         use lsp_types::request::*;
         match method {
-            HoverRequest::METHOD => handle::<HoverRequest>(self, params, Server::hover),
             Formatting::METHOD => handle::<Formatting>(self, params, Server::formatting),
             DocumentSymbolRequest::METHOD => {
                 handle::<DocumentSymbolRequest>(self, params, Server::document_symbols)

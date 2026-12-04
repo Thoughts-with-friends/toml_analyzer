@@ -269,10 +269,15 @@ fn cargo_hover_and_links() {
     let (doc, offset) = cursor(
         "[dependencies]\nser$0de = { version = \"1.0\", features = [\"derive\"] }\nlocal = { path = \"../local\" }\nws.workspace = true\n",
     );
-    let h = crate::cargo_hover_context(&doc, offset).unwrap();
+    let mut h = crate::cargo_hover_context(&doc, offset).unwrap();
     assert_eq!(
         crate::cargo_hover_markdown(&h),
         "**serde** `1.0`\n\n[docs.rs](https://docs.rs/serde/1.0) · [crates.io](https://crates.io/crates/serde)"
+    );
+    h.description = Some(" A generic *serialization*\nframework ".to_owned());
+    assert_eq!(
+        crate::cargo_hover_markdown(&h),
+        "**serde** `1.0`\n\nA generic \\*serialization\\* framework\n\n[docs.rs](https://docs.rs/serde/1.0) · [crates.io](https://crates.io/crates/serde)"
     );
     let links: Vec<String> = crate::cargo_docs_links(&doc)
         .into_iter()
@@ -280,7 +285,20 @@ fn cargo_hover_and_links() {
         .collect();
     assert_eq!(links, ["serde https://docs.rs/serde/1.0"]);
     let (doc, offset) = cursor("[dependencies]\nlo$0cal = { path = \"../local\" }\n");
+    let mut h = crate::cargo_hover_context(&doc, offset).unwrap();
+    assert_eq!(h.local_path.as_deref(), Some("../local"));
+    // A local crate: its version and description, no links.
+    let child = Document::new("[package]\nversion = \"0.2.0\"\ndescription.workspace = true\n");
+    let root = Document::new("[workspace.package]\ndescription = \"Local things\"\n");
+    assert_eq!(crate::cargo_local_description(&child, None), None);
+    h.description = crate::cargo_local_description(&child, Some(&root));
+    h.requirement = Some(crate::cargo_local_crate(&child, Some(&root)).version);
+    assert_eq!(crate::cargo_hover_markdown(&h), "**local** `0.2.0`\n\nLocal things");
+    let (doc, offset) = cursor("[dependencies]\nw$0s.workspace = true\n");
+    assert!(crate::cargo_hover_context(&doc, offset).unwrap().workspace);
+    let (doc, offset) = cursor("[dependencies]\ng$0it = { git = \"https://example.com/x\" }\n");
     assert!(crate::cargo_hover_context(&doc, offset).is_none());
+    let (doc, offset) = cursor("[dependencies]\nlo$0cal = { path = \"../local\" }\n");
     assert_eq!(crate::cargo_path_dependency(&doc, offset).as_deref(), Some("../local"));
     let paths: Vec<String> = crate::path_strings(&doc).into_iter().map(|p| p.path).collect();
     assert_eq!(paths, ["../local"]);

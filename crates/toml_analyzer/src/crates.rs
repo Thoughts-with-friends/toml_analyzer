@@ -1,9 +1,9 @@
 //! The crates.io registry, for the dependencies of `Cargo.toml`.
 //!
 //! Versions and features come from the sparse index
-//! (`https://index.crates.io`), which is made for this; crate names from the
-//! search API of crates.io, at most one request per second as its policy
-//! asks. Answers are kept in memory for a few minutes; fetching happens on
+//! (`https://index.crates.io`), which is made for this; crate names and
+//! descriptions from the API of crates.io, at most one request per second as
+//! its policy asks. Answers are kept in memory for a few minutes; fetching happens on
 //! background threads that report through [`Crates::rx`].
 
 use std::{
@@ -26,6 +26,8 @@ const RETRY: Duration = Duration::from_secs(30);
 pub(crate) enum Answer {
     Search(Arc<[CrateSummary]>),
     Versions(Arc<[CrateVersion]>),
+    /// `None` for an unknown crate or one without a description.
+    Description(Option<Arc<str>>),
 }
 
 enum Entry {
@@ -43,15 +45,16 @@ pub(crate) struct Crates {
     entries: FxHashMap<CargoQuery, Entry>,
     tx: Sender<Fetched>,
     pub(crate) rx: Receiver<Fetched>,
-    /// When the last search was sent, shared by the fetching threads.
-    last_search: Arc<Mutex<Instant>>,
+    /// When the last request to the API was sent, shared by the fetching
+    /// threads.
+    last_api: Arc<Mutex<Instant>>,
 }
 
 impl Crates {
     pub(crate) fn new() -> Crates {
         let (tx, rx) = crossbeam_channel::unbounded();
         let past = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
-        Crates { entries: FxHashMap::default(), tx, rx, last_search: Arc::new(Mutex::new(past)) }
+        Crates { entries: FxHashMap::default(), tx, rx, last_api: Arc::new(Mutex::new(past)) }
     }
 
     /// The answer to `query`; `None` while it is fetched. Failures answer
@@ -60,6 +63,7 @@ impl Crates {
         let empty = || match query {
             CargoQuery::Search(_) => Answer::Search(Arc::from(Vec::new())),
             CargoQuery::Versions(_) => Answer::Versions(Arc::from(Vec::new())),
+            CargoQuery::Description(_) => Answer::Description(None),
         };
         match self.entries.get(query) {
             Some(Entry::Ready(answer, at)) if at.elapsed() < TTL => return Some(answer.clone()),
@@ -68,16 +72,19 @@ impl Crates {
             _ => {}
         }
         self.entries.insert(query.clone(), Entry::Loading);
-        let (owned, tx, last_search) = (query.clone(), self.tx.clone(), self.last_search.clone());
+        let (owned, tx, last_api) = (query.clone(), self.tx.clone(), self.last_api.clone());
         let spawned =
             std::thread::Builder::new().name("toml-crates-fetch".to_owned()).spawn(move || {
                 let query = owned;
                 let result = match &query {
                     CargoQuery::Search(q) => {
-                        search(q, &last_search).map(|r| Answer::Search(Arc::from(r)))
+                        search(q, &last_api).map(|r| Answer::Search(Arc::from(r)))
                     }
                     CargoQuery::Versions(name) => {
                         versions(name).map(|r| Answer::Versions(Arc::from(r)))
+                    }
+                    CargoQuery::Description(name) => {
+                        description(name, &last_api).map(|d| Answer::Description(d.map(Arc::from)))
                     }
                 };
                 let _ = tx.send(Fetched { query, result });
@@ -124,15 +131,38 @@ fn get(url: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// Searches crates.io.
-fn search(query: &str, last_search: &Mutex<Instant>) -> Result<Vec<CrateSummary>, String> {
-    {
-        // One request per second at most.
-        let mut last = last_search.lock().unwrap_or_else(|e| e.into_inner());
-        let wait = Duration::from_secs(1).saturating_sub(last.elapsed());
-        std::thread::sleep(wait);
-        *last = Instant::now();
+/// Waits for the crates.io API: one request per second at most.
+fn throttle(last_api: &Mutex<Instant>) {
+    let mut last = last_api.lock().unwrap_or_else(|e| e.into_inner());
+    let wait = Duration::from_secs(1).saturating_sub(last.elapsed());
+    std::thread::sleep(wait);
+    *last = Instant::now();
+}
+
+/// The description of a crate, from crates.io.
+fn description(name: &str, last_api: &Mutex<Instant>) -> Result<Option<String>, String> {
+    let valid = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if name.is_empty() || !name.chars().all(valid) {
+        return Ok(None);
     }
+    throttle(last_api);
+    // `include=` leaves out the versions and the rest.
+    let url = url::Url::parse(&format!("https://crates.io/api/v1/crates/{name}?include="))
+        .map_err(|e| e.to_string())?;
+    let Some(text) = get(url.as_str())? else { return Ok(None) };
+    let json: Value =
+        serde_json::from_str(&text).map_err(|e| format!("invalid answer of crates.io: {e}"))?;
+    Ok(json
+        .pointer("/crate/description")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(str::to_owned))
+}
+
+/// Searches crates.io.
+fn search(query: &str, last_api: &Mutex<Instant>) -> Result<Vec<CrateSummary>, String> {
+    throttle(last_api);
     let url = url::Url::parse_with_params(
         "https://crates.io/api/v1/crates",
         &[("q", query), ("per_page", "25")],

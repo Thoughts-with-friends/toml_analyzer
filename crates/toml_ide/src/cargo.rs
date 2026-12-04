@@ -39,6 +39,8 @@ pub enum CargoQuery {
     Search(String),
     /// The versions of a crate.
     Versions(String),
+    /// The description of a crate, for a hover.
+    Description(String),
 }
 
 /// What is written at the cursor.
@@ -569,12 +571,20 @@ pub struct CargoHover {
     pub range: TextRange,
     /// The crate.
     pub name: String,
-    /// The version requirement, if any.
+    /// The version requirement, if any; for a local crate, its version.
     pub requirement: Option<String>,
+    /// The `path` of a local crate, see [`cargo_local_description`].
+    pub local_path: Option<String>,
+    /// `workspace = true`: the root `Cargo.toml` says where it comes from,
+    /// see [`cargo_workspace_dependency`].
+    pub workspace: bool,
+    /// The description, from the registry or the local `Cargo.toml`: the
+    /// caller fills it in.
+    pub description: Option<String>,
 }
 
 /// The dependency whose key is hovered at `offset` in a `Cargo.toml`,
-/// unless it comes from a path or git.
+/// unless it comes from git.
 pub fn cargo_hover_context(doc: &Document, offset: TextSize) -> Option<CargoHover> {
     let position = position_at(doc, offset);
     let PositionKind::Key { range, segment: Some(_), .. } = &position.kind else { return None };
@@ -584,12 +594,23 @@ pub fn cargo_hover_context(doc: &Document, offset: TextSize) -> Option<CargoHove
         return None;
     }
     let dep = &path[..=table];
-    if string_at(doc, &with(dep, "path")).is_some() || string_at(doc, &with(dep, "git")).is_some() {
+    if string_at(doc, &with(dep, "git")).is_some() {
         return None;
     }
     let PathSegment::Key(key) = dep.last()? else { return None };
     let name = package_name(doc, dep).unwrap_or_else(|| key.clone());
-    Some(CargoHover { range: *range, name, requirement: requirement(doc, dep) })
+    let workspace = matches!(
+        doc.dom.get(&with(dep, "workspace")),
+        Some(Item::Value(v)) if matches!(v.kind, ValueKind::Bool(true))
+    );
+    Some(CargoHover {
+        range: *range,
+        name,
+        requirement: requirement(doc, dep),
+        local_path: string_at(doc, &with(dep, "path")),
+        workspace,
+        description: None,
+    })
 }
 
 /// The docs.rs URL of a crate, for the version a requirement selects.
@@ -638,15 +659,45 @@ pub fn cargo_docs_links(doc: &Document) -> Vec<(TextRange, String)> {
     out
 }
 
-/// The Markdown of a dependency hover: links to the documentation of the
-/// version the requirement selects (docs.rs resolves requirements).
+/// The Markdown of a dependency hover: the description, and for a registry
+/// crate links to the documentation of the version the requirement selects
+/// (docs.rs resolves requirements).
 pub fn cargo_hover_markdown(hover: &CargoHover) -> String {
     let name = &hover.name;
     let version =
         hover.requirement.as_deref().map(str::trim).filter(|r| !r.is_empty() && *r != "*");
     let docs = docs_url(name, version);
     let shown = version.map_or_else(String::new, |v| format!(" `{v}`"));
-    format!("**{name}**{shown}\n\n[docs.rs]({docs}) · [crates.io](https://crates.io/crates/{name})")
+    let description = hover
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map_or_else(String::new, |d| format!("\n\n{}", escape_markdown(d)));
+    if hover.local_path.is_some() {
+        return format!("**{name}**{shown}{description}");
+    }
+    format!(
+        "**{name}**{shown}{description}\n\n[docs.rs]({docs}) · [crates.io](https://crates.io/crates/{name})"
+    )
+}
+
+/// Escapes the characters Markdown would read in a plain text, and joins
+/// its lines.
+fn escape_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        for c in word.chars() {
+            if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '#' | '|') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Percent-encodes the characters of a requirement that URLs do not take.
@@ -759,6 +810,16 @@ pub fn cargo_sort_fixes(
         ("Sort dependencies, local last", format!("{other_block}\n{local_block}")),
     ];
     crate::sort::fixes(doc, &section, options)
+}
+
+/// The description of a local crate, from its `Cargo.toml` (`child`), and
+/// the root of its workspace for `description.workspace = true`.
+pub fn cargo_local_description(child: &Document, workspace: Option<&Document>) -> Option<String> {
+    let key = |k: &str| PathSegment::Key(k.to_owned());
+    string_at(child, &[key("package"), key("description")]).or_else(|| {
+        workspace
+            .and_then(|w| string_at(w, &[key("workspace"), key("package"), key("description")]))
+    })
 }
 
 /// The version and the features of a local crate, from its `Cargo.toml`
