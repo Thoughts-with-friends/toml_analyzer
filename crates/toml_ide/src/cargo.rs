@@ -1040,3 +1040,95 @@ pub fn cargo_workspace_hover(reference: &WorkspaceRef, root: &Document) -> Strin
         }
     }
 }
+
+/// The range of the `name` of `[package]` when the cursor is on its key or
+/// value: find references lists the dependencies on the crate.
+pub fn cargo_package_name_at(doc: &Document, offset: TextSize) -> Option<TextRange> {
+    let position = position_at(doc, offset);
+    let path = match &position.kind {
+        PositionKind::Key { segment: Some(_), .. } => position.key_path()?,
+        PositionKind::Value { .. } => position.path.clone(),
+        _ => return None,
+    };
+    let name = [PathSegment::Key("package".to_owned()), PathSegment::Key("name".to_owned())];
+    if path != name {
+        return None;
+    }
+    Some(doc.dom.get(&name)?.range())
+}
+
+/// A dependency of a `Cargo.toml`, see [`cargo_dependencies`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalDependency {
+    /// The key of the dependency.
+    pub range: TextRange,
+    /// Its key.
+    pub key: String,
+    /// Its `package` rename.
+    pub package: Option<String>,
+    /// Its `path`.
+    pub path: Option<String>,
+    /// `workspace = true`: `[workspace.dependencies]` of the root says where
+    /// it comes from.
+    pub workspace: bool,
+    /// In `[workspace.dependencies]`: the members inherit it.
+    pub in_workspace: bool,
+    /// Its version requirement, and where it is written.
+    pub requirement: Option<(String, TextRange)>,
+}
+
+fn local_dependency(
+    doc: &Document,
+    dep: &[PathSegment],
+    range: TextRange,
+) -> Option<LocalDependency> {
+    let PathSegment::Key(key) = dep.last()? else { return None };
+    let workspace = matches!(
+        doc.dom.get(&with(dep, "workspace")),
+        Some(Item::Value(v)) if matches!(v.kind, ValueKind::Bool(true))
+    );
+    let in_workspace = matches!(dep.first(), Some(PathSegment::Key(k)) if k == "workspace");
+    Some(LocalDependency {
+        range,
+        key: key.clone(),
+        package: package_name(doc, dep),
+        path: string_at(doc, &with(dep, "path")),
+        workspace,
+        in_workspace,
+        requirement: requirement_at(doc, dep),
+    })
+}
+
+/// `dep = "1.0"` or `dep = { version = "1.0" }`, with the range of the
+/// string.
+fn requirement_at(doc: &Document, dep: &[PathSegment]) -> Option<(String, TextRange)> {
+    let string = |path: &[PathSegment]| match doc.dom.get(path)? {
+        Item::Value(v) => match &v.kind {
+            ValueKind::String(s) => Some((s.clone(), v.range)),
+            _ => None,
+        },
+        _ => None,
+    };
+    string(dep).or_else(|| string(&with(dep, "version")))
+}
+
+/// The dependencies of every dependency table of `doc`.
+pub fn cargo_dependencies(doc: &Document) -> Vec<LocalDependency> {
+    dependency_entries(doc)
+        .into_iter()
+        .filter_map(|(dep, range)| local_dependency(doc, &dep, range))
+        .collect()
+}
+
+/// The dependency whose key is at `offset`: find references lists the
+/// other dependencies on the same crate.
+pub fn cargo_dependency_at(doc: &Document, offset: TextSize) -> Option<LocalDependency> {
+    let position = position_at(doc, offset);
+    let PositionKind::Key { range, segment: Some(_), .. } = &position.kind else { return None };
+    let path = position.key_path()?;
+    let table = dependency_table(&path)?;
+    if path.len() != table + 1 {
+        return None;
+    }
+    local_dependency(doc, &path, *range)
+}

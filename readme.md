@@ -42,6 +42,8 @@ TOML language server + VS Code extension + JSON Schema
 | `serde = "1"` ⇄ `serde = { version = "1" }`   | quick fix (selection → all)                       |
 | hover `serde`                                 | description + link: docs.rs / crates.io           |
 | F12 `local = { path = "../local" }`           | → `../local/Cargo.toml`                           |
+| F12 `serde = "1"` / `serde.workspace = true`  | → its `version` / `[workspace.dependencies]`      |
+| Shift+F12 `[package] name` / dependency key   | ← deps on the same crate (path / same version)    |
 | `path` deps: `version` / `features` / hover   | ← `../local/Cargo.toml`                           |
 | `[dependencies]`                              | A→Z / local first / local last                    |
 | `serde = { \| }` + completion                 | `version`, `features = []`, `git = ""`, ...       |

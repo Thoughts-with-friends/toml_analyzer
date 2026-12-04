@@ -66,7 +66,7 @@ pub(crate) struct Server {
     pub(crate) docs: FxHashMap<String, Doc>,
     pub(crate) config: Config,
     cli: CliOptions,
-    roots: Vec<PathBuf>,
+    pub(crate) roots: Vec<PathBuf>,
     pub(crate) caps: ClientCapabilities,
     pub(crate) schemas: Schemas,
     /// The associations of the settings, then of the extensions, resolved.
@@ -264,6 +264,7 @@ impl Server {
             GotoDefinition::METHOD => {
                 handle::<GotoDefinition>(self, params, Server::goto_definition)
             }
+            References::METHOD => handle::<References>(self, params, Server::references),
             crate::ext::ClearSchemaCache::METHOD => {
                 handle::<crate::ext::ClearSchemaCache>(self, params, Server::clear_schema_cache)
             }

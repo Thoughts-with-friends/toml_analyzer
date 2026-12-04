@@ -32,9 +32,10 @@ pub use toml_schema::{Registry, SchemaRef};
 pub use crate::{
     cargo::{
         CargoContext, CargoHover, CargoQuery, CargoTarget, CrateSummary, CrateVersion,
-        DependencyStyle, WorkspaceDependency, WorkspaceRef, cargo_completions, cargo_context,
-        cargo_dependency_fixes, cargo_dependency_key_completions, cargo_docs_links,
-        cargo_hover_context, cargo_hover_markdown, cargo_local_crate, cargo_local_description,
+        DependencyStyle, LocalDependency, WorkspaceDependency, WorkspaceRef, cargo_completions,
+        cargo_context, cargo_dependencies, cargo_dependency_at, cargo_dependency_fixes,
+        cargo_dependency_key_completions, cargo_docs_links, cargo_hover_context,
+        cargo_hover_markdown, cargo_local_crate, cargo_local_description, cargo_package_name_at,
         cargo_path_dependency, cargo_sort_fixes, cargo_workspace_dependency, cargo_workspace_hover,
         cargo_workspace_locals, cargo_workspace_ref,
     },

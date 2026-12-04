@@ -697,3 +697,52 @@ fn key_style() {
     assert!(apply("x.a$0.b = 1\n[x.sub]\n").len() == 1);
     assert!(apply("[t]\na.b$0 = 1\n[t.a.c]\n").is_empty());
 }
+
+#[test]
+fn cargo_references() {
+    let (doc, offset) = cursor("[package]\nna$0me = \"toml_dom\"\nversion = \"0.1.0\"\n");
+    let range = crate::cargo_package_name_at(&doc, offset).unwrap();
+    assert_eq!(&doc.text[range], "\"toml_dom\"");
+    let (doc, offset) = cursor("[package]\nname = \"toml$0_dom\"\n");
+    assert!(crate::cargo_package_name_at(&doc, offset).is_some());
+    let (doc, offset) = cursor("[package]\nname = \"toml_dom\"\nver$0sion = \"0.1.0\"\n");
+    assert!(crate::cargo_package_name_at(&doc, offset).is_none());
+
+    let doc = Document::new(
+        "[dependencies]\na = { path = \"../a\" }\nb.workspace = true\nc = \"1\"\n\n[target.'cfg(unix)'.dev-dependencies]\nd = { path = \"d\", version = \"1\" }\n",
+    );
+    let deps: Vec<String> = crate::cargo_dependencies(&doc)
+        .into_iter()
+        .map(|d| format!("{} {:?} {}", &doc.text[d.range], d.path, d.workspace))
+        .collect();
+    assert_eq!(
+        deps,
+        ["a Some(\"../a\") false", "b None true", "c None false", "d Some(\"d\") false"]
+    );
+    // On the key of a dependency, also in `[workspace.dependencies]`.
+    let (doc, offset) = cursor(
+        "[dependencies]
+se$0rde = { version = \"1\", package = \"serde_x\" }
+",
+    );
+    let dep = crate::cargo_dependency_at(&doc, offset).unwrap();
+    assert_eq!(
+        (dep.key.as_str(), dep.package.as_deref(), dep.in_workspace),
+        ("serde", Some("serde_x"), false)
+    );
+    let (requirement, range) = dep.requirement.unwrap();
+    assert_eq!((requirement.as_str(), &doc.text[range]), ("1", "\"1\""));
+    let (doc, offset) = cursor(
+        "[workspace.dependencies]
+toml$0_dom = { path = \"crates/toml_dom\" }
+",
+    );
+    let dep = crate::cargo_dependency_at(&doc, offset).unwrap();
+    assert_eq!((dep.path.as_deref(), dep.in_workspace), (Some("crates/toml_dom"), true));
+    let (doc, offset) = cursor(
+        "[dependencies]
+serde = { ver$0sion = \"1\" }
+",
+    );
+    assert!(crate::cargo_dependency_at(&doc, offset).is_none());
+}

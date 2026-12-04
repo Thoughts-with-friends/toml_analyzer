@@ -24,7 +24,8 @@ env:
   CARGO_TERM_COLOR: always
   PROFILE: ${{ startsWith(github.ref, 'refs/tags/') && 'release-lto' || 'release' }}
   # Pinned: the versions are the key of their cache.
-  LICENSE_TOOLS: cargo-license@0.7.0,cargo-bundle-licenses@5.0.0
+  CARGO_LICENSE: cargo-license@0.7.0
+  CARGO_BUNDLE_LICENSES: cargo-bundle-licenses@5.0.0
 
 jobs:
   build:
@@ -99,13 +100,13 @@ jobs:
           path: |
             ~/.cargo/bin/cargo-license${{ matrix.job.exe }}
             ~/.cargo/bin/cargo-bundle-licenses${{ matrix.job.exe }}
-          key: license-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.LICENSE_TOOLS }}
+          key: license-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.CARGO_LICENSE }}-${{ env.CARGO_BUNDLE_LICENSES }}
 
       - name: Install cargo-license
         if: steps.license-tools.outputs.cache-hit != 'true'
         uses: taiki-e/install-action@v2.90.13
         with:
-          tool: ${{ env.LICENSE_TOOLS }}
+          tool: ${{ env.CARGO_LICENSE }},${{ env.CARGO_BUNDLE_LICENSES }}
 
       # toml_analyzer and the licenses of its dependencies, in build/pkg.
       - name: Collect outputs

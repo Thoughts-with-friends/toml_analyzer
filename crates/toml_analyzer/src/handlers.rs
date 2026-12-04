@@ -380,6 +380,19 @@ impl Server {
             }));
         }
         let doc = self.doc(uri).ok()?;
+        // The key of a registry dependency: its version requirement.
+        if self.config.cargo
+            && is_cargo_manifest(doc)
+            && let Some(dep) = toml_ide::cargo_dependency_at(&doc.doc, offset)
+            && dep.path.is_none()
+            && !dep.workspace
+            && let Some((_, range)) = dep.requirement
+        {
+            return Some(GotoDefinitionResponse::Scalar(lsp_types::Location {
+                uri: uri.clone(),
+                range: conv::range(&doc.doc, range),
+            }));
+        }
         // The key of a `path` dependency: its manifest.
         if self.config.cargo
             && is_cargo_manifest(doc)
@@ -392,6 +405,134 @@ impl Server {
             .into_iter()
             .find(|s| s.range.contains_inclusive(offset))?;
         location(&open_target(doc, &s.path)?)
+    }
+}
+
+/// What a dependency resolves to, for find references.
+#[derive(PartialEq, Eq)]
+enum DependencyTarget {
+    /// A local crate: its directory, canonical.
+    Local(std::path::PathBuf),
+    /// A crate of a registry or git: its name, `-` for `_`, and its version
+    /// requirement.
+    Named(String, Option<String>),
+}
+
+/// The roots of the workspaces, by the directory of their members.
+type WorkspaceRoots =
+    rustc_hash::FxHashMap<std::path::PathBuf, Option<(std::path::PathBuf, Document)>>;
+
+impl Server {
+    /// On the `name` of `[package]` or the key of a dependency in a
+    /// `Cargo.toml`: the dependencies on the same crate in the manifests of
+    /// the workspace folders: by `path`, by name and version requirement, or
+    /// by `workspace = true` as the root defines it.
+    pub(crate) fn references(
+        &mut self,
+        params: lsp_types::ReferenceParams,
+    ) -> Option<Vec<lsp_types::Location>> {
+        let p = params.text_document_position;
+        let doc = self.doc(&p.text_document.uri).ok()?;
+        if !self.config.cargo || !is_cargo_manifest(doc) {
+            return None;
+        }
+        let offset = conv::offset(&doc.doc, p.position);
+        let dir = doc.path.as_deref()?.parent()?.to_owned();
+        let mut roots = WorkspaceRoots::default();
+        let target = if toml_ide::cargo_package_name_at(&doc.doc, offset).is_some() {
+            DependencyTarget::Local(std::fs::canonicalize(&dir).ok()?)
+        } else {
+            let dep = toml_ide::cargo_dependency_at(&doc.doc, offset)?;
+            self.dependency_target(&dep, &dir, &mut roots)?
+        };
+        let mut out = Vec::new();
+        let mut location = |path: &std::path::Path, text: &Document, range| {
+            if let Some(uri) = conv::path_to_uri(path) {
+                out.push(lsp_types::Location { uri, range: conv::range(text, range) });
+            }
+        };
+        // The declaration: the name of the local crate.
+        if params.context.include_declaration
+            && let DependencyTarget::Local(crate_dir) = &target
+        {
+            let manifest = crate_dir.join("Cargo.toml");
+            let name = [
+                toml_ide::PathSegment::Key("package".to_owned()),
+                toml_ide::PathSegment::Key("name".to_owned()),
+            ];
+            if let Some(text) = self.read_manifest(&manifest)
+                && let Some(item) = text.dom.get(&name)
+            {
+                location(&manifest, &text, item.range());
+            }
+        }
+        let mut manifests = Vec::new();
+        for root in &self.roots {
+            find_manifests(root, &mut manifests, 0);
+        }
+        manifests.sort();
+        manifests.dedup();
+        for manifest in manifests {
+            let Some(dir) = manifest.parent() else { continue };
+            let Some(text) = self.read_manifest(&manifest) else { continue };
+            for dep in toml_ide::cargo_dependencies(&text) {
+                if self.dependency_target(&dep, dir, &mut roots).as_ref() == Some(&target) {
+                    location(&manifest, &text, dep.range);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// What `dep`, in the manifest of `dir`, resolves to.
+    fn dependency_target(
+        &self,
+        dep: &toml_ide::LocalDependency,
+        dir: &std::path::Path,
+        roots: &mut WorkspaceRoots,
+    ) -> Option<DependencyTarget> {
+        let local =
+            |path: &std::path::Path| std::fs::canonicalize(path).ok().map(DependencyTarget::Local);
+        let named = |name: &str, requirement: Option<&str>| {
+            let requirement = requirement.map(|r| r.trim().to_owned());
+            Some(DependencyTarget::Named(name.replace('_', "-"), requirement))
+        };
+        if let Some(path) = &dep.path {
+            return local(&dir.join(path));
+        }
+        if !dep.workspace {
+            let requirement = dep.requirement.as_ref().map(|(r, _)| r.as_str());
+            return named(dep.package.as_deref().unwrap_or(&dep.key), requirement);
+        }
+        let root = roots.entry(dir.to_owned()).or_insert_with(|| self.workspace_root_at(dir));
+        let (root_path, root) = root.as_ref()?;
+        let from = toml_ide::cargo_workspace_dependency(root, &dep.key)?;
+        match from.path {
+            Some(path) => local(&root_path.parent()?.join(path)),
+            None => named(from.package.as_deref().unwrap_or(&dep.key), from.requirement.as_deref()),
+        }
+    }
+}
+
+/// The `Cargo.toml` files in `dir` and below, build outputs and hidden
+/// directories left out.
+fn find_manifests(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>, depth: usize) {
+    const SKIPPED: &[&str] = &["target", "node_modules"];
+    if depth > 16 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else { continue };
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if kind.is_dir() {
+            if !name.starts_with('.') && !SKIPPED.contains(&name.as_ref()) {
+                find_manifests(&entry.path(), out, depth + 1);
+            }
+        } else if kind.is_file() && name == "Cargo.toml" {
+            out.push(entry.path());
+        }
     }
 }
 
