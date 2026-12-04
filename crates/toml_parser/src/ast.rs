@@ -43,31 +43,38 @@ macro_rules! ast_node {
 
 ast_node!(
     /// The document.
-    Root, ROOT
+    Root,
+    ROOT
 );
 ast_node!(
     /// `[table]` or `[[array.of.tables]]` with its entries.
-    Table, TABLE | ARRAY_TABLE
+    Table,
+    TABLE | ARRAY_TABLE
 );
 ast_node!(
     /// `[table]` or `[[array.of.tables]]`.
-    Header, TABLE_HEADER | ARRAY_TABLE_HEADER
+    Header,
+    TABLE_HEADER | ARRAY_TABLE_HEADER
 );
 ast_node!(
     /// `key = value`
-    Entry, ENTRY
+    Entry,
+    ENTRY
 );
 ast_node!(
     /// `a."b".c`
-    Key, KEY
+    Key,
+    KEY
 );
 ast_node!(
     /// `[1, 2]`
-    Array, ARRAY
+    Array,
+    ARRAY
 );
 ast_node!(
     /// `{ a = 1 }`
-    InlineTable, INLINE_TABLE
+    InlineTable,
+    INLINE_TABLE
 );
 
 fn children<'a, N: AstNode<'a>>(node: SyntaxNode<'a>) -> impl Iterator<Item = N> + use<'a, N> {
