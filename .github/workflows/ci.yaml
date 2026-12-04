@@ -19,11 +19,19 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Every action must be pinned in actions.lock. After changing any `uses:`,
+  # run `gh actions-lock` and commit the lockfile.
+  actions-lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: github/gh-actions-lock@verify/v0.5.1
+
   # Formatting does not depend on the platform.
   fmt:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - run: cargo fmt --all -- --check
 
   # Lint and test share the build of each platform.
@@ -38,7 +46,7 @@ jobs:
     runs-on: ${{ matrix.job.os }}
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2.9.3
@@ -50,7 +58,9 @@ jobs:
 
       # https://nexte.st/docs/installation/pre-built-binaries/#using-nextest-in-github-actions
       - name: Install nextest
-        uses: taiki-e/install-action@nextest
+        uses: taiki-e/install-action@v2.90.13
+        with:
+          tool: cargo-nextest
 
       - name: Test
         run: cargo nextest run --workspace --no-fail-fast
@@ -59,9 +69,9 @@ jobs:
   extension:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
           cache: npm

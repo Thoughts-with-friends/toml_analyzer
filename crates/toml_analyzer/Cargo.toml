@@ -4,8 +4,9 @@ version                = "0.3.0"
 description            = "Language server for TOML, with JSON Schema support."
 authors.workspace      = true
 edition.workspace      = true
-license.workspace      = true
 rust-version.workspace = true
+repository.workspace   = true
+license.workspace      = true
 
 [[bin]]
 name = "toml_analyzer"

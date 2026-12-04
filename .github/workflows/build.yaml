@@ -23,6 +23,8 @@ env:
   APP_NAME: toml_analyzer
   CARGO_TERM_COLOR: always
   PROFILE: ${{ startsWith(github.ref, 'refs/tags/') && 'release-lto' || 'release' }}
+  # Pinned: the versions are the key of their cache.
+  LICENSE_TOOLS: cargo-license@0.7.0,cargo-bundle-licenses@5.0.0
 
 jobs:
   build:
@@ -74,7 +76,7 @@ jobs:
       ASSET: toml_analyzer-${{ matrix.job.target }}.${{ matrix.job.archive }}
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2.9.3
@@ -88,10 +90,22 @@ jobs:
       - name: Build
         run: cargo build --profile ${{ env.PROFILE }} --target ${{ matrix.job.target }}
 
-      - name: Install cargo-license
-        uses: taiki-e/install-action@v2
+      # Neither has prebuilt binaries: cargo-binstall builds them from
+      # source, so the built ones are kept for the next runs.
+      - name: Cache cargo-license
+        id: license-tools
+        uses: actions/cache@v6.1.0
         with:
-          tool: cargo-license,cargo-bundle-licenses
+          path: |
+            ~/.cargo/bin/cargo-license${{ matrix.job.exe }}
+            ~/.cargo/bin/cargo-bundle-licenses${{ matrix.job.exe }}
+          key: license-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.LICENSE_TOOLS }}
+
+      - name: Install cargo-license
+        if: steps.license-tools.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@v2.90.13
+        with:
+          tool: ${{ env.LICENSE_TOOLS }}
 
       # toml_analyzer and the licenses of its dependencies, in build/pkg.
       - name: Collect outputs
@@ -122,7 +136,7 @@ jobs:
         if: runner.os != 'Windows'
         run: tar -czf "build/$ASSET" -C build/pkg .
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -135,7 +149,7 @@ jobs:
 
       - name: Upload artifacts
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ env.APP_NAME }}-${{ matrix.job.target }}
           path: |
@@ -157,9 +171,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -172,7 +186,7 @@ jobs:
 
       - name: Upload artifacts
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ env.APP_NAME }}-universal
           path: build/toml-analyzer.vsix
