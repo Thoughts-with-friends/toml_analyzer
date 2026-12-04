@@ -1,10 +1,10 @@
 [package]
-name = "toml_fmt"
-version = "0.0.0"
-description = "Formatter for TOML."
-authors.workspace = true
-edition.workspace = true
-license.workspace = true
+name                   = "toml_fmt"
+version                = "0.0.0"
+description            = "Formatter for TOML."
+authors.workspace      = true
+edition.workspace      = true
+license.workspace      = true
 rust-version.workspace = true
 
 [dependencies]

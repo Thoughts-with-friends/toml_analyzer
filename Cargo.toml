@@ -1,25 +1,25 @@
 [workspace]
-resolver = "3"
-members = ["crates/*"]
+resolver        = "3"
+members         = ["crates/*"]
 default-members = ["crates/toml_analyzer"]
 
 [workspace.package]
-authors = ["SARDONYX"]
-edition = "2024"
+authors      = ["SARDONYX"]
+edition      = "2024"
 rust-version = "1.96"
-repository = "https://github.com/SARDONYX-sard/toml_analyzer"
-license = "MIT OR Apache-2.0"
+repository   = "https://github.com/SARDONYX-sard/toml_analyzer"
+license      = "MIT OR Apache-2.0"
 
 [profile.dev]
 debug = 1
 
 [profile.dev.package]
 # These speed up local tests.
-regex.opt-level = 3
+regex.opt-level      = 3
 rustc-hash.opt-level = 3
-serde.opt-level = 3
+serde.opt-level      = 3
 serde_json.opt-level = 3
-text-size.opt-level = 3
+text-size.opt-level  = 3
 
 [profile.release]
 # Set this to 1 or 2 to get more useful backtraces in debugger.
@@ -27,66 +27,66 @@ debug = 0
 
 # Used by the release workflow.
 [profile.release-lto]
-inherits = "release"
-lto = true
+inherits      = "release"
+lto           = true
 codegen-units = 1
 
 [workspace.dependencies]
 # local crates
-toml_dom = { path = "./crates/toml_dom", version = "0.0.0" }
-toml_fmt = { path = "./crates/toml_fmt", version = "0.0.0" }
-toml_ide = { path = "./crates/toml_ide", version = "0.0.0" }
-toml_lexer = { path = "./crates/toml_lexer", version = "0.0.0" }
+toml_dom    = { path = "./crates/toml_dom", version = "0.0.0" }
+toml_fmt    = { path = "./crates/toml_fmt", version = "0.0.0" }
+toml_ide    = { path = "./crates/toml_ide", version = "0.0.0" }
+toml_lexer  = { path = "./crates/toml_lexer", version = "0.0.0" }
 toml_parser = { path = "./crates/toml_parser", version = "0.0.0" }
 toml_schema = { path = "./crates/toml_schema", version = "0.0.0" }
 
 # non-local crates
-anyhow = "1.0.98"
+anyhow            = "1.0.98"
 crossbeam-channel = "0.5.15"
-expect-test = "1.5.1"
-globset = "0.4.18"
-regex = "1.12.3"
-rustc-hash = "2.1.1"
-serde_json = { version = "1.0.149", features = ["preserve_order"] }
-text-size = "1.1.1"
-url = { version = "2.5.8" }
+expect-test       = "1.5.1"
+globset           = "0.4.22"
+regex             = "1.12.3"
+rustc-hash        = "2.1.1"
+serde_json        = { version = "1.0.149", features = ["preserve_order"] }
+text-size         = "1.1.1"
+url               = { version = "2.5.9" }
 
 [workspace.lints.rust]
-elided_lifetimes_in_paths = "warn"
+elided_lifetimes_in_paths      = "warn"
 explicit_outlives_requirements = "warn"
-unreachable_pub = "warn"
-unsafe_op_in_unsafe_fn = "warn"
-unused_extern_crates = "warn"
-unused_lifetimes = "warn"
+unreachable_pub                = "warn"
+unsafe_op_in_unsafe_fn         = "warn"
+unused_extern_crates           = "warn"
+unused_lifetimes               = "warn"
 
 [workspace.lints.clippy]
 ## lint groups
-complexity = { level = "warn", priority = -1 }
+complexity  = { level = "warn", priority = -1 }
 correctness = { level = "deny", priority = -1 }
-perf = { level = "deny", priority = -1 }
+perf        = { level = "deny", priority = -1 }
 restriction = { level = "allow", priority = -1 }
-style = { level = "warn", priority = -1 }
-suspicious = { level = "warn", priority = -1 }
+style       = { level = "warn", priority = -1 }
+suspicious  = { level = "warn", priority = -1 }
 
 enum_variant_names = "allow"
 # We don't expose public APIs that matter like this
 len_without_is_empty = "allow"
-new_ret_no_self = "allow"
+new_ret_no_self      = "allow"
 # () makes a fine error in most cases
 result_unit_err = "allow"
 # subjective
 single_match = "allow"
 ## allow following lints
 too_long_first_doc_paragraph = "allow"
-too_many_arguments = "allow"
-type_complexity = "allow"
+too_many_arguments           = "allow"
+type_complexity              = "allow"
 
 ## warn at following lints
 # CI raises these to deny
-dbg_macro = "warn"
+dbg_macro    = "warn"
 print_stderr = "warn"
 print_stdout = "warn"
-todo = "warn"
+todo         = "warn"
 
-rc_buffer = "warn"
+rc_buffer     = "warn"
 str_to_string = "warn"
