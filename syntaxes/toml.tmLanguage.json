@@ -38,7 +38,16 @@
         { "match": "'[^']*'", "name": "entity.name.section.toml" }
       ]
     },
-    "key": {
+    "key-head": {
+      "comment": "The first part of a key: `serde` in `serde.workspace`.",
+      "patterns": [
+        { "match": "[A-Za-z0-9_-]+", "name": "variable.other.property.toml" },
+        { "match": "\"(?:[^\"\\\\]|\\\\.)*\"", "name": "variable.other.property.toml" },
+        { "match": "'[^']*'", "name": "variable.other.property.toml" }
+      ]
+    },
+    "key-tail": {
+      "comment": "The next parts of a dotted key: `workspace` in `serde.workspace`.",
       "patterns": [
         { "match": "[A-Za-z0-9_-]+", "name": "support.type.property-name.toml" },
         { "match": "\"(?:[^\"\\\\]|\\\\.)*\"", "name": "support.type.property-name.toml" },
@@ -47,19 +56,21 @@
       ]
     },
     "entry": {
-      "begin": "((?:[A-Za-z0-9_-]+|\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*')(?:\\s*\\.\\s*(?:[A-Za-z0-9_-]+|\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'))*)\\s*(=)",
+      "begin": "((?:[A-Za-z0-9_-]+|\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'))((?:\\s*\\.\\s*(?:[A-Za-z0-9_-]+|\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'))*)\\s*(=)",
       "beginCaptures": {
-        "1": { "patterns": [{ "include": "#key" }] },
-        "2": { "name": "keyword.operator.assignment.toml" }
+        "1": { "patterns": [{ "include": "#key-head" }] },
+        "2": { "patterns": [{ "include": "#key-tail" }] },
+        "3": { "name": "keyword.operator.assignment.toml" }
       },
       "end": "$|(?=#)",
       "patterns": [{ "include": "#value" }]
     },
     "inline-entry": {
-      "begin": "((?:[A-Za-z0-9_-]+|\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*')(?:\\s*\\.\\s*(?:[A-Za-z0-9_-]+|\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'))*)\\s*(=)",
+      "begin": "((?:[A-Za-z0-9_-]+|\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'))((?:\\s*\\.\\s*(?:[A-Za-z0-9_-]+|\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'))*)\\s*(=)",
       "beginCaptures": {
-        "1": { "patterns": [{ "include": "#key" }] },
-        "2": { "name": "keyword.operator.assignment.toml" }
+        "1": { "patterns": [{ "include": "#key-head" }] },
+        "2": { "patterns": [{ "include": "#key-tail" }] },
+        "3": { "name": "keyword.operator.assignment.toml" }
       },
       "end": "(?=[,}#])|$",
       "patterns": [{ "include": "#value" }]

@@ -78,7 +78,7 @@
             "entity.name.section.toml"
           ],
           "property": [
-            "support.type.property-name.toml"
+            "variable.other.property.toml"
           ],
           "regexp": [
             "constant.other.time.toml"
